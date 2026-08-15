@@ -1,0 +1,605 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CLIENT
+  WORKER
+  DISPATCHER
+  ADMIN
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  BLOCKED
+  DELETED
+}
+
+enum WorkerStatus {
+  DRAFT
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+  BLOCKED
+}
+
+enum DistrictRegion {
+  MOSCOW
+  MOSCOW_OBLAST
+}
+
+enum OrderStatus {
+  DRAFT
+  NEW
+  SEARCHING_WORKERS
+  WORKERS_ASSIGNED
+  CONFIRMED
+  WORK_STARTED
+  WORK_COMPLETED
+  PAYMENT_PENDING
+  PAYMENT_COMPLETED
+  CLOSED
+  CANCELLED
+  NO_WORKERS
+  DISPUTE
+  REFUND
+}
+
+enum AssignmentStatus {
+  OFFERED
+  RESERVED
+  ACCEPTED
+  DECLINED
+  CANCELLED
+  NO_SHOW
+  WORK_STARTED
+  WORK_COMPLETED
+  PAID
+}
+
+enum AvailabilityStatus {
+  AVAILABLE
+  UNAVAILABLE
+  BUSY
+}
+
+enum PaymentProvider {
+  MANUAL
+  YOOKASSA
+  CLOUDPAYMENTS
+  STRIPE
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+  CANCELLED
+}
+
+enum DiscountType {
+  PERCENT
+  FIXED
+}
+
+enum ReferralStatus {
+  PENDING
+  QUALIFIED
+  REWARDED
+  CANCELLED
+}
+
+enum NotificationChannel {
+  TELEGRAM
+  PUSH
+  EMAIL
+  SMS
+}
+
+enum NotificationStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_FOR_CLIENT
+  RESOLVED
+  CLOSED
+}
+
+enum SupportTicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum ReviewStatus {
+  PUBLISHED
+  HIDDEN
+  MODERATED
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  telegramId   String     @unique @db.VarChar(32)
+  username     String?    @db.VarChar(64)
+  phone        String?    @unique @db.VarChar(32)
+  role         UserRole
+  status       UserStatus @default(PENDING)
+  locale       String     @default("ru") @db.VarChar(10)
+  lastActiveAt DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  clientProfile         ClientProfile?
+  workerProfile         WorkerProfile?
+  assignments           OrderAssignment[]    @relation("AssignmentWorker")
+  availabilities        WorkerAvailability[]
+  payouts               Payout[]
+  receivedNotifications Notification[]
+  supportTickets        SupportTicket[]      @relation("TicketAuthor")
+  assignedTickets       SupportTicket[]      @relation("TicketAssignee")
+  auditLogs             AuditLog[]           @relation("AuditActor")
+  referralsMade         Referral[]           @relation("Referrer")
+  referralReceived      Referral?            @relation("ReferredUser")
+
+  @@index([role, status])
+  @@index([deletedAt])
+}
+
+model ClientProfile {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @unique @db.Uuid
+  firstName         String    @db.VarChar(100)
+  lastName          String?   @db.VarChar(100)
+  defaultLocationId String?   @db.Uuid
+  referralCode      String    @unique @default(cuid()) @db.VarChar(32)
+  deletedAt         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  user            User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  defaultLocation Location? @relation("ClientDefaultLocation", fields: [defaultLocationId], references: [id], onDelete: SetNull)
+  orders          Order[]
+  reviews         Review[]
+
+  @@index([deletedAt])
+}
+
+model WorkerProfile {
+  id            String       @id @default(uuid()) @db.Uuid
+  userId        String       @unique @db.Uuid
+  firstName     String       @db.VarChar(100)
+  lastName      String       @db.VarChar(100)
+  middleName    String?      @db.VarChar(100)
+  status        WorkerStatus @default(DRAFT)
+  bio           String?      @db.Text
+  skills        Json?
+  hourlyRate    Decimal?     @db.Decimal(12, 2)
+  isBlocked     Boolean      @default(false)
+  blockedReason String?      @db.Text
+  verifiedAt    DateTime?
+  deletedAt     DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  districts WorkerDistrict[]
+  rating    WorkerRating?
+  reviews   Review[]
+
+  @@index([status, isBlocked])
+  @@index([deletedAt])
+}
+
+model District {
+  id        String         @id @default(uuid()) @db.Uuid
+  name      String         @db.VarChar(120)
+  region    DistrictRegion
+  slug      String         @unique @db.VarChar(140)
+  polygon   Json?
+  isActive  Boolean        @default(true)
+  deletedAt DateTime?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  locations       Location[]
+  workerDistricts WorkerDistrict[]
+  availabilities  WorkerAvailability[]
+
+  @@unique([name, region])
+  @@index([region, isActive])
+  @@index([deletedAt])
+}
+
+model Location {
+  id               String    @id @default(uuid()) @db.Uuid
+  districtId       String?   @db.Uuid
+  formattedAddress String    @db.VarChar(500)
+  addressLine1     String    @db.VarChar(250)
+  addressLine2     String?   @db.VarChar(250)
+  entrance         String?   @db.VarChar(30)
+  floor            Int?
+  apartment        String?   @db.VarChar(30)
+  latitude         Decimal?  @db.Decimal(9, 6)
+  longitude        Decimal?  @db.Decimal(9, 6)
+  comment          String?   @db.Text
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  district          District?       @relation(fields: [districtId], references: [id], onDelete: SetNull)
+  orders            Order[]
+  defaultForClients ClientProfile[] @relation("ClientDefaultLocation")
+
+  @@index([districtId])
+  @@index([latitude, longitude])
+  @@index([deletedAt])
+}
+
+model Service {
+  id                 String    @id @default(uuid()) @db.Uuid
+  code               String    @unique @db.VarChar(80)
+  name               String    @db.VarChar(160)
+  description        String?   @db.Text
+  basePrice          Decimal   @db.Decimal(12, 2)
+  workerHourlyRate   Decimal   @db.Decimal(12, 2)
+  minDurationMinutes Int       @default(120)
+  isActive           Boolean   @default(true)
+  deletedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  orderItems OrderItem[]
+
+  @@index([isActive])
+  @@index([deletedAt])
+}
+
+model Order {
+  id                 String      @id @default(uuid()) @db.Uuid
+  orderNumber        Int         @unique @default(autoincrement())
+  clientId           String      @db.Uuid
+  locationId         String      @db.Uuid
+  status             OrderStatus @default(DRAFT)
+  scheduledStartAt   DateTime
+  durationMinutes    Int
+  workerCount        Int
+  specialConditions  String?     @db.Text
+  estimatedPrice     Decimal     @db.Decimal(12, 2)
+  finalPrice         Decimal?    @db.Decimal(12, 2)
+  discountAmount     Decimal     @default(0) @db.Decimal(12, 2)
+  currency           String      @default("RUB") @db.Char(3)
+  priceSnapshot      Json
+  promoCodeId        String?     @db.Uuid
+  version            Int         @default(1)
+  cancelledAt        DateTime?
+  cancellationReason String?     @db.Text
+  completedAt        DateTime?
+  closedAt           DateTime?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  client         ClientProfile        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  location       Location             @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  promoCode      PromoCode?           @relation(fields: [promoCodeId], references: [id], onDelete: SetNull)
+  items          OrderItem[]
+  assignments    OrderAssignment[]
+  payments       Payment[]
+  reviews        Review[]
+  supportTickets SupportTicket[]
+  statusHistory  OrderStatusHistory[]
+
+  @@index([clientId, createdAt(sort: Desc)])
+  @@index([status, scheduledStartAt])
+  @@index([locationId, scheduledStartAt])
+  @@index([promoCodeId])
+}
+
+model OrderItem {
+  id         String   @id @default(uuid()) @db.Uuid
+  orderId    String   @db.Uuid
+  serviceId  String   @db.Uuid
+  quantity   Int      @default(1)
+  unitPrice  Decimal  @db.Decimal(12, 2)
+  totalPrice Decimal  @db.Decimal(12, 2)
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, serviceId])
+  @@index([serviceId])
+}
+
+model OrderAssignment {
+  id                 String           @id @default(uuid()) @db.Uuid
+  orderId            String           @db.Uuid
+  workerId           String           @db.Uuid
+  status             AssignmentStatus @default(OFFERED)
+  offerExpiresAt     DateTime?
+  reservedUntil      DateTime?
+  offeredAt          DateTime         @default(now())
+  acceptedAt         DateTime?
+  declinedAt         DateTime?
+  cancelledAt        DateTime?
+  startedAt          DateTime?
+  completedAt        DateTime?
+  earnings           Decimal?         @db.Decimal(12, 2)
+  version            Int              @default(1)
+  cancellationReason String?          @db.Text
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  order  Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  worker User    @relation("AssignmentWorker", fields: [workerId], references: [id], onDelete: Restrict)
+  payout Payout?
+  review Review?
+
+  @@unique([orderId, workerId])
+  @@index([workerId, status, offeredAt(sort: Desc)])
+  @@index([orderId, status])
+  @@index([status, offerExpiresAt])
+}
+
+model WorkerDistrict {
+  workerProfileId String   @db.Uuid
+  districtId      String   @db.Uuid
+  createdAt       DateTime @default(now())
+
+  workerProfile WorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+  district      District      @relation(fields: [districtId], references: [id], onDelete: Cascade)
+
+  @@id([workerProfileId, districtId])
+  @@index([districtId])
+}
+
+model WorkerAvailability {
+  id         String             @id @default(uuid()) @db.Uuid
+  workerId   String             @db.Uuid
+  districtId String?            @db.Uuid
+  startsAt   DateTime
+  endsAt     DateTime
+  status     AvailabilityStatus @default(AVAILABLE)
+  note       String?            @db.Text
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  worker   User      @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  district District? @relation(fields: [districtId], references: [id], onDelete: SetNull)
+
+  @@index([workerId, startsAt, endsAt])
+  @@index([districtId, startsAt])
+}
+
+model WorkerRating {
+  id                 String   @id @default(uuid()) @db.Uuid
+  workerProfileId    String   @unique @db.Uuid
+  averageRating      Decimal  @default(0) @db.Decimal(3, 2)
+  reviewsCount       Int      @default(0)
+  completedOrders    Int      @default(0)
+  cancellationsCount Int      @default(0)
+  updatedAt          DateTime @updatedAt
+
+  workerProfile WorkerProfile @relation(fields: [workerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([averageRating])
+}
+
+model Review {
+  id           String       @id @default(uuid()) @db.Uuid
+  orderId      String       @db.Uuid
+  assignmentId String       @unique @db.Uuid
+  clientId     String       @db.Uuid
+  workerId     String       @db.Uuid
+  rating       Int
+  comment      String?      @db.Text
+  status       ReviewStatus @default(PUBLISHED)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  deletedAt    DateTime?
+
+  order      Order           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  assignment OrderAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  client     ClientProfile   @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  worker     WorkerProfile   @relation(fields: [workerId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, workerId])
+  @@index([workerId, status, createdAt(sort: Desc)])
+  @@index([clientId, createdAt(sort: Desc)])
+}
+
+model Payment {
+  id                String          @id @default(uuid()) @db.Uuid
+  orderId           String          @db.Uuid
+  provider          PaymentProvider
+  providerPaymentId String?         @unique @db.VarChar(255)
+  status            PaymentStatus   @default(PENDING)
+  amount            Decimal         @db.Decimal(12, 2)
+  currency          String          @default("RUB") @db.Char(3)
+  idempotencyKey    String          @unique @db.VarChar(128)
+  metadata          Json?
+  paidAt            DateTime?
+  failedAt          DateTime?
+  refundedAt        DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, status])
+  @@index([status, createdAt])
+}
+
+model Payout {
+  id                String       @id @default(uuid()) @db.Uuid
+  workerId          String       @db.Uuid
+  orderAssignmentId String       @unique @db.Uuid
+  status            PayoutStatus @default(PENDING)
+  amount            Decimal      @db.Decimal(12, 2)
+  currency          String       @default("RUB") @db.Char(3)
+  providerPayoutId  String?      @unique @db.VarChar(255)
+  idempotencyKey    String       @unique @db.VarChar(128)
+  failureReason     String?      @db.Text
+  paidAt            DateTime?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  worker          User            @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  orderAssignment OrderAssignment @relation(fields: [orderAssignmentId], references: [id], onDelete: Restrict)
+
+  @@index([workerId, status, createdAt(sort: Desc)])
+}
+
+model PromoCode {
+  id             String       @id @default(uuid()) @db.Uuid
+  code           String       @unique @db.VarChar(64)
+  discountType   DiscountType
+  discountValue  Decimal      @db.Decimal(12, 2)
+  maxDiscount    Decimal?     @db.Decimal(12, 2)
+  minOrderAmount Decimal?     @db.Decimal(12, 2)
+  usageLimit     Int?
+  usageCount     Int          @default(0)
+  isActive       Boolean      @default(true)
+  validFrom      DateTime
+  validUntil     DateTime?
+  deletedAt      DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  orders Order[]
+
+  @@index([isActive, validFrom, validUntil])
+  @@index([deletedAt])
+}
+
+model Referral {
+  id             String         @id @default(uuid()) @db.Uuid
+  referrerUserId String         @db.Uuid
+  referredUserId String         @unique @db.Uuid
+  status         ReferralStatus @default(PENDING)
+  rewardAmount   Decimal?       @db.Decimal(12, 2)
+  rewardedAt     DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  referrer User @relation("Referrer", fields: [referrerUserId], references: [id], onDelete: Restrict)
+  referred User @relation("ReferredUser", fields: [referredUserId], references: [id], onDelete: Restrict)
+
+  @@unique([referrerUserId, referredUserId])
+  @@index([referrerUserId, status])
+}
+
+model Notification {
+  id             String              @id @default(uuid()) @db.Uuid
+  userId         String              @db.Uuid
+  channel        NotificationChannel
+  type           String              @db.VarChar(100)
+  payload        Json
+  status         NotificationStatus  @default(PENDING)
+  idempotencyKey String?             @unique @db.VarChar(128)
+  sentAt         DateTime?
+  failedAt       DateTime?
+  errorMessage   String?             @db.Text
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+}
+
+model SupportTicket {
+  id         String                @id @default(uuid()) @db.Uuid
+  authorId   String                @db.Uuid
+  orderId    String?               @db.Uuid
+  assigneeId String?               @db.Uuid
+  status     SupportTicketStatus   @default(OPEN)
+  priority   SupportTicketPriority @default(NORMAL)
+  subject    String                @db.VarChar(255)
+  message    String                @db.Text
+  resolution String?               @db.Text
+  resolvedAt DateTime?
+  closedAt   DateTime?
+  deletedAt  DateTime?
+  createdAt  DateTime              @default(now())
+  updatedAt  DateTime              @updatedAt
+
+  author   User   @relation("TicketAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  assignee User?  @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  order    Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([status, priority, createdAt])
+  @@index([authorId, createdAt(sort: Desc)])
+  @@index([orderId])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String?  @db.Uuid
+  action      String   @db.VarChar(120)
+  entityType  String   @db.VarChar(120)
+  entityId    String?  @db.VarChar(100)
+  requestId   String?  @db.VarChar(128)
+  ipAddress   String?  @db.VarChar(64)
+  userAgent   String?  @db.VarChar(500)
+  before      Json?
+  after       Json?
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, createdAt(sort: Desc)])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@index([requestId])
+}
+
+model OrderStatusHistory {
+  id          String       @id @default(uuid()) @db.Uuid
+  orderId     String       @db.Uuid
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus
+  changedById String?      @db.Uuid
+  reason      String?      @db.Text
+  metadata    Json?
+  createdAt   DateTime     @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
