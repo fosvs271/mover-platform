@@ -25,14 +25,25 @@ export class NotificationService {
     const clientName = data.clientName ? String(data.clientName) : 'Клиент';
     const workerName = data.workerName ? String(data.workerName) : 'Исполнитель';
     const orderLabel = data.orderId ? `Заказ ${orderNumber}` : 'Заказ';
+    const statusValue = String(data.status ?? data.statusLabel ?? '');
 
     switch (type) {
       case 'order.created':
         return `Новый заказ ${orderNumber} создан.\nАдрес: ${String(data.address ?? 'Адрес не указан')}\nСтоимость: ${String(data.price ?? '—')}\nСтатус: ${String(data.status ?? 'NEW')}`;
       case 'order.assigned':
         return `Заказ ${orderNumber} назначен на ${workerName}.\nДата: ${String(data.date ?? '—')}\nВремя: ${String(data.time ?? '—')}`;
-      case 'order.status_changed':
+      case 'order.status_changed': {
+        if (statusValue === 'WORK_STARTED') {
+          return `Работа по заказу ${orderNumber} началась.\nИсполнитель: ${workerName}`;
+        }
+        if (statusValue === 'WORK_COMPLETED') {
+          return `Заказ ${orderNumber} завершён.\nПожалуйста, оцените работу и оставьте отзыв.`;
+        }
+        if (statusValue === 'CANCELLED') {
+          return `Заказ ${orderNumber} отменён.`;
+        }
         return `${orderLabel} обновлён.\nНовый статус: ${String(data.statusLabel ?? data.status ?? 'обновлён')}`;
+      }
       case 'order.started':
         return `Работа по заказу ${orderNumber} началась.\nИсполнитель: ${workerName}`;
       case 'order.completed':
@@ -226,6 +237,73 @@ export class NotificationService {
     }
   }
 
+  async notifyOrderCancelled(
+    order: {
+      id: string;
+      orderNumber: number;
+      status: OrderStatus;
+      estimatedPrice?: number | string | null;
+      location?: { formattedAddress?: string | null } | null;
+    },
+    reason?: string,
+  ) {
+    const orderWithClients = await this.prisma.order.findUnique({
+      where: { id: order.id },
+      include: {
+        client: { include: { user: true } },
+        location: true,
+        assignments: { include: { worker: { include: { workerProfile: true } } } },
+      },
+    });
+
+    if (!orderWithClients) {
+      return;
+    }
+
+    const payload = {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      status: order.status,
+      statusLabel: reason ?? 'Заказ отменён',
+      address: order.location?.formattedAddress ?? orderWithClients.location?.formattedAddress ?? 'Адрес не указан',
+    };
+
+    const clientUserId = orderWithClients.client?.user?.id;
+    if (clientUserId) {
+      await this.createNotification({
+        userId: clientUserId,
+        type: 'order.cancelled',
+        payload,
+        idempotencyKey: `order.cancelled:${order.id}`,
+      });
+    }
+
+    for (const assignment of orderWithClients.assignments) {
+      if (assignment.worker?.id) {
+        await this.createNotification({
+          userId: assignment.worker.id,
+          type: 'order.cancelled',
+          payload,
+          idempotencyKey: `worker.cancelled:${order.id}:${assignment.worker.id}`,
+        });
+      }
+    }
+
+    const adminUsers = await this.prisma.user.findMany({
+      where: { OR: [{ role: UserRole.ADMIN }, { role: UserRole.DISPATCHER }], status: UserStatus.ACTIVE },
+      select: { id: true },
+    });
+
+    for (const admin of adminUsers) {
+      await this.createNotification({
+        userId: admin.id,
+        type: 'admin.problem_order',
+        payload,
+        idempotencyKey: `admin.cancelled:${order.id}:${admin.id}`,
+      });
+    }
+  }
+
   async notifyOrderStatusChanged(
     order: {
       id: string;
@@ -236,6 +314,11 @@ export class NotificationService {
     },
     reason?: string,
   ) {
+    if (order.status === OrderStatus.CANCELLED) {
+      await this.notifyOrderCancelled(order, reason);
+      return;
+    }
+
     const orderWithClients = await this.prisma.order.findUnique({
       where: { id: order.id },
       include: {

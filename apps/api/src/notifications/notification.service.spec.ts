@@ -96,4 +96,60 @@ describe('NotificationService', () => {
       }),
     );
   });
+
+  it('sends a work-start status update with a human-readable message', async () => {
+    const createNotificationSpy = jest.spyOn(service, 'createNotification').mockResolvedValue(null as any);
+    prismaMock.order.findUnique.mockResolvedValue({
+      id: 'order-5',
+      orderNumber: 505,
+      client: { user: { id: 'user-5' } },
+      location: { formattedAddress: 'ул. Лесная, 10' },
+      assignments: [{ worker: { id: 'worker-5' } }],
+    });
+    prismaMock.user.findMany.mockResolvedValue([{ id: 'admin-1' }]);
+
+    await service.notifyOrderStatusChanged(
+      { id: 'order-5', orderNumber: 505, status: 'WORK_STARTED' as any },
+      'Worker started work',
+    );
+
+    expect(createNotificationSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'user-5',
+        type: 'order.status_changed',
+        payload: expect.objectContaining({ status: 'WORK_STARTED' }),
+      }),
+    );
+  });
+
+  it('sends cancellation notifications to client, worker and admins', async () => {
+    const createNotificationSpy = jest.spyOn(service, 'createNotification').mockResolvedValue(null as any);
+    prismaMock.order.findUnique.mockResolvedValue({
+      id: 'order-6',
+      orderNumber: 606,
+      client: { user: { id: 'user-6' } },
+      location: { formattedAddress: 'ул. Набережная, 14' },
+      assignments: [{ worker: { id: 'worker-6' } }],
+    });
+    prismaMock.user.findMany.mockResolvedValue([{ id: 'admin-2' }]);
+
+    await service.notifyOrderCancelled(
+      { id: 'order-6', orderNumber: 606, status: 'CANCELLED' as any },
+      'Client cancelled the order',
+    );
+
+    expect(createNotificationSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'user-6',
+        type: 'order.cancelled',
+        payload: expect.objectContaining({ status: 'CANCELLED' }),
+      }),
+    );
+    expect(createNotificationSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'admin-2',
+        type: 'admin.problem_order',
+      }),
+    );
+  });
 });

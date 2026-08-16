@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { loadEnvironment } from '@mover/config';
 
 export type TelegramInlineKeyboard = {
@@ -6,15 +6,65 @@ export type TelegramInlineKeyboard = {
 };
 
 @Injectable()
-export class TelegramBotService {
+export class TelegramBotService implements OnModuleInit {
   private readonly logger = new Logger(TelegramBotService.name);
   private readonly token: string;
   private readonly baseUrl: string;
+  private readonly webhookSecret: string;
 
   constructor() {
     const env = loadEnvironment();
     this.token = env.TELEGRAM_BOT_TOKEN ?? '';
+    this.webhookSecret = env.TELEGRAM_WEBHOOK_SECRET ?? '';
     this.baseUrl = `https://api.telegram.org/bot${this.token}`;
+  }
+
+  async onModuleInit(): Promise<void> {
+    await this.registerWebhook();
+  }
+
+  getWebhookUrl(): string | undefined {
+    const configuredUrl =
+      process.env.TELEGRAM_WEBHOOK_URL ??
+      process.env.API_PUBLIC_URL ??
+      process.env.APP_BASE_URL ??
+      process.env.WEB_APP_URL ??
+      'http://localhost:3000';
+
+    if (!configuredUrl) {
+      return undefined;
+    }
+
+    return `${configuredUrl.replace(/\/+$/, '')}/telegram/webhook`;
+  }
+
+  async registerWebhook(webhookUrl: string = this.getWebhookUrl() ?? ''): Promise<boolean> {
+    if (!this.token || !webhookUrl || !this.webhookSecret) {
+      this.logger.warn(
+        `Skipping Telegram webhook registration because bot token, webhook URL or secret is missing`,
+      );
+      return false;
+    }
+
+    const response = await fetch(`${this.baseUrl}/setWebhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: webhookUrl,
+        secret_token: this.webhookSecret,
+        drop_pending_updates: true,
+      }),
+    });
+
+    const content = await response.json().catch(() => null);
+    if (!response.ok || !content?.ok) {
+      const description = content?.description ?? 'Telegram webhook registration failed';
+      this.logger.error(`Failed to register Telegram webhook at ${webhookUrl}: ${description}`);
+      throw new Error(description);
+    }
+
+    this.logger.log(`Telegram webhook registered successfully: ${webhookUrl}`);
+    return true;
   }
 
   async sendMessage(chatId: string, text: string, replyMarkup?: TelegramInlineKeyboard): Promise<boolean> {
@@ -61,7 +111,10 @@ export class TelegramBotService {
     if (text === '/start' || text.startsWith('/start')) {
       const chatId = String((message?.chat as Record<string, unknown>)?.id ?? '');
       if (chatId) {
-        await this.sendMessage(chatId, 'Добро пожаловать в Mover Platform.\nИспользуйте Mini App для создания заказов и работы с задачами.');
+        await this.sendMessage(
+          chatId,
+          'Добро пожаловать в Mover Platform.\nИспользуйте Mini App для создания заказов и работы с задачами.',
+        );
       }
     }
 
