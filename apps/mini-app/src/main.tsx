@@ -6,6 +6,7 @@ import './styles.css';
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000';
 const DEMO_CLIENT_ID = '20000000-0000-4000-8000-000000000001';
 const DEMO_WORKER_ID = '10000000-0000-4000-8000-000000000002';
+const SESSION_STORAGE_KEY = 'mover-auth-token';
 const ORDER_STATUS_STEPS = ['NEW', 'SEARCHING_WORKERS', 'WORKERS_ASSIGNED', 'WORK_STARTED', 'WORK_COMPLETED', 'CLOSED'] as const;
 const SERVICE_OPTIONS = [{ code: 'movers-standard', label: 'Грузчики', basePrice: 1600 }] as const;
 
@@ -59,10 +60,30 @@ function formatPrice(value: number | string | null | undefined): string {
   return `${toNumber(value).toLocaleString('ru-RU')} ₽`;
 }
 
+function getStoredAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+}
+
+function setStoredAuthToken(token: string | null) {
+  if (typeof window === 'undefined') return;
+  if (token) {
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
+    return;
+  }
+
+  window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+}
+
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getStoredAuthToken();
   const response = await fetch(`${API_BASE_URL}${url}`, {
     ...options,
-    headers: { 'Content-Type': 'application/json', ...(options?.headers ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options?.headers ?? {}),
+    },
   });
 
   if (!response.ok) {
@@ -107,6 +128,34 @@ function ClientFlow() {
 
   const estimatedPrice = useMemo(() => getEstimatedPrice(form), [form]);
 
+  async function ensureTelegramAuth() {
+    const existingToken = getStoredAuthToken();
+    if (existingToken) {
+      return true;
+    }
+
+    const initData = (window as typeof window & { Telegram?: { WebApp?: { initData?: string } } }).Telegram?.WebApp?.initData;
+    if (!initData) {
+      return false;
+    }
+
+    try {
+      const result = await fetchJson<{ token: string; user: { id: string; role: string } }>('/auth/telegram/validate', {
+        method: 'POST',
+        body: JSON.stringify({ initData }),
+      });
+
+      if (result.token) {
+        setStoredAuthToken(result.token);
+        return true;
+      }
+    } catch (authError) {
+      setError(authError instanceof Error ? authError.message : 'Не удалось авторизоваться через Telegram');
+    }
+
+    return false;
+  }
+
   async function loadOrders() {
     setLoading(true);
     setError(null);
@@ -136,7 +185,12 @@ function ClientFlow() {
     }
   }
 
-  useEffect(() => { void loadOrders(); }, []);
+  useEffect(() => {
+    void (async () => {
+      await ensureTelegramAuth();
+      await loadOrders();
+    })();
+  }, []);
 
   async function submitOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -237,7 +291,7 @@ function ClientFlow() {
               <span>{form.workerCount} рабочих × {form.durationMinutes / 60} ч</span>
             </div>
 
-            <PrimaryButton type="submit" disabled={loading}>{loading ? 'Создаём заказ...' : 'Создать заказ'}</PrimaryButton>
+            <PrimaryButton type="submit" disabled={loading}>{loading ? 'Создаём заказ...' : 'Создаём заказ'}</PrimaryButton>
           </form>
         </main>
       )}

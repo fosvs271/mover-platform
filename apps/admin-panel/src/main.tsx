@@ -4,6 +4,7 @@ import './styles.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000';
 const ADMIN_ID = '10000000-0000-4000-8000-000000000004';
+const SESSION_STORAGE_KEY = 'mover-admin-auth-token';
 const ORDER_STATUS_OPTIONS = ['ALL', 'NEW', 'SEARCHING_WORKERS', 'WORKERS_ASSIGNED', 'WORK_STARTED', 'WORK_COMPLETED', 'CLOSED', 'CANCELLED', 'NO_WORKERS'] as const;
 const ORDER_STATUS_LABELS: Record<string, string> = { ALL: 'Все', DRAFT: 'Черновик', NEW: 'Новый', SEARCHING_WORKERS: 'Ищем грузчиков', WORKERS_ASSIGNED: 'Исполнитель назначен', WORK_STARTED: 'Работа началась', WORK_COMPLETED: 'Работа завершена', CLOSED: 'Закрыт', CANCELLED: 'Отменён', NO_WORKERS: 'Нет свободных рабочих', CONFIRMED: 'Подтверждён' };
 
@@ -13,10 +14,30 @@ type Order = { id: string; orderNumber: number; status: string; estimatedPrice: 
 function toNumber(value: number | string | null | undefined): number { if (value === null || value === undefined || value === '') return 0; return Number(value); }
 function formatPrice(value: number | string | null | undefined): string { return `${toNumber(value).toLocaleString('ru-RU')} ₽`; }
 
+function getStoredAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+}
+
+function setStoredAuthToken(token: string | null) {
+  if (typeof window === 'undefined') return;
+  if (token) {
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
+    return;
+  }
+
+  window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+}
+
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getStoredAuthToken();
   const response = await fetch(`${API_BASE_URL}${url}`, {
     ...options,
-    headers: { 'Content-Type': 'application/json', ...(options?.headers ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options?.headers ?? {}),
+    },
   });
   if (!response.ok) {
     const text = await response.text();
@@ -52,7 +73,40 @@ function App() {
     }
   }
 
-  useEffect(() => { void loadData(); }, []);
+  async function ensureTelegramAuth() {
+    const existingToken = getStoredAuthToken();
+    if (existingToken) {
+      return true;
+    }
+
+    const initData = (window as typeof window & { Telegram?: { WebApp?: { initData?: string } } }).Telegram?.WebApp?.initData;
+    if (!initData) {
+      return false;
+    }
+
+    try {
+      const result = await fetchJson<{ token: string; user: { id: string; role: string } }>('/auth/telegram/validate', {
+        method: 'POST',
+        body: JSON.stringify({ initData }),
+      });
+
+      if (result.token) {
+        setStoredAuthToken(result.token);
+        return true;
+      }
+    } catch (authError) {
+      setError(authError instanceof Error ? authError.message : 'Не удалось авторизоваться через Telegram');
+    }
+
+    return false;
+  }
+
+  useEffect(() => {
+    void (async () => {
+      await ensureTelegramAuth();
+      await loadData();
+    })();
+  }, []);
   useEffect(() => { void loadData(statusFilter); }, [statusFilter]);
 
   const selectedOrder = useMemo(() => orders.find((order) => order.id === selectedOrderId) ?? orders[0] ?? null, [orders, selectedOrderId]);
