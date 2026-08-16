@@ -20,7 +20,11 @@ export class TelegramBotService implements OnModuleInit {
   }
 
   async onModuleInit(): Promise<void> {
-    await this.registerWebhook();
+    try {
+      await this.registerWebhook();
+    } catch (error) {
+      this.logger.warn(`Telegram webhook registration skipped during startup: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   getWebhookUrl(): string | undefined {
@@ -59,8 +63,8 @@ export class TelegramBotService implements OnModuleInit {
     const content = await response.json().catch(() => null);
     if (!response.ok || !content?.ok) {
       const description = content?.description ?? 'Telegram webhook registration failed';
-      this.logger.error(`Failed to register Telegram webhook at ${webhookUrl}: ${description}`);
-      throw new Error(description);
+      this.logger.warn(`Telegram webhook registration skipped at ${webhookUrl}: ${description}`);
+      return false;
     }
 
     this.logger.log(`Telegram webhook registered successfully: ${webhookUrl}`);

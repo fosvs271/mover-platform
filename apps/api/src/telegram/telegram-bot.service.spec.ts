@@ -52,6 +52,17 @@ describe('TelegramBotService', () => {
     );
   });
 
+  it('skips webhook registration when Telegram rejects the setup without throwing', async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({ ok: false, description: 'Bad Request: invalid webhook URL' }),
+    });
+
+    const service = new TelegramBotService();
+
+    await expect(service.registerWebhook('https://example.com/telegram/webhook')).resolves.toBe(false);
+  });
+
   it('sends a bot message when chat id and token are present', async () => {
     const service = new TelegramBotService();
 
