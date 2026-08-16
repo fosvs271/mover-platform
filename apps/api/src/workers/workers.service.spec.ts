@@ -17,7 +17,10 @@ describe('WorkersService', () => {
       orderStatusHistory: { create: jest.fn() },
     };
 
-    service = new WorkersService(prismaMock);
+    service = new WorkersService(prismaMock, {
+      notifyOrderStatusChanged: jest.fn(),
+      notifyOrderCompleted: jest.fn(),
+    } as any);
   });
 
   it('registers a worker profile and keeps the role active', async () => {

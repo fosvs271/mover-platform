@@ -1,5 +1,5 @@
 ﻿import { createRoot } from 'react-dom/client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PrimaryButton } from '@mover/ui';
 import './styles.css';
 
@@ -125,10 +125,21 @@ function ClientFlow() {
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
 
   const estimatedPrice = useMemo(() => getEstimatedPrice(form), [form]);
 
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   async function ensureTelegramAuth() {
+    if (typeof window === 'undefined' || !isMountedRef.current) {
+      return false;
+    }
+
     const existingToken = getStoredAuthToken();
     if (existingToken) {
       return true;
@@ -146,27 +157,42 @@ function ClientFlow() {
       });
 
       if (result.token) {
-        setStoredAuthToken(result.token);
+        if (isMountedRef.current) {
+          setStoredAuthToken(result.token);
+        }
         return true;
       }
     } catch (authError) {
-      setError(authError instanceof Error ? authError.message : 'Не удалось авторизоваться через Telegram');
+      if (isMountedRef.current) {
+        setError(authError instanceof Error ? authError.message : 'Не удалось авторизоваться через Telegram');
+      }
     }
 
     return false;
   }
 
   async function loadOrders() {
+    if (!isMountedRef.current) {
+      return;
+    }
+
     setLoading(true);
     setError(null);
     try {
       const data = await fetchJson<Order[]>(`/orders?clientId=${DEMO_CLIENT_ID}`);
+      if (!isMountedRef.current) {
+        return;
+      }
       setOrders(data);
       if (data[0]) setSelectedOrder(data[0]);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Не удалось загрузить заказы');
+      if (isMountedRef.current) {
+        setError(loadError instanceof Error ? loadError.message : 'Не удалось загрузить заказы');
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }
 
@@ -194,12 +220,18 @@ function ClientFlow() {
 
   async function submitOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!isMountedRef.current) {
+      return;
+    }
+
     setLoading(true);
     setError(null);
 
     if (!form.date || !form.address) {
-      setError('Заполните дату и адрес');
-      setLoading(false);
+      if (isMountedRef.current) {
+        setError('Заполните дату и адрес');
+        setLoading(false);
+      }
       return;
     }
 

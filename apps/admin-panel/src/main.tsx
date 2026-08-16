@@ -1,5 +1,5 @@
 ﻿import { createRoot } from 'react-dom/client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import './styles.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000';
@@ -53,8 +53,19 @@ function App() {
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   async function loadData(filter = statusFilter) {
+    if (!isMountedRef.current) {
+      return;
+    }
+
     setLoading(true);
     setError(null);
     try {
@@ -62,18 +73,29 @@ function App() {
         fetchJson<Order[]>(filter === 'ALL' ? '/orders' : `/orders?status=${encodeURIComponent(filter)}`),
         fetchJson<Worker[]>('/workers'),
       ]);
+      if (!isMountedRef.current) {
+        return;
+      }
       setOrders(ordersData);
       setWorkers(workersData);
       if (ordersData[0] && !selectedOrderId) setSelectedOrderId(ordersData[0].id);
       if (selectedOrderId && !ordersData.some((order) => order.id === selectedOrderId)) setSelectedOrderId(ordersData[0]?.id ?? null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Не удалось загрузить данные');
+      if (isMountedRef.current) {
+        setError(loadError instanceof Error ? loadError.message : 'Не удалось загрузить данные');
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }
 
   async function ensureTelegramAuth() {
+    if (typeof window === 'undefined' || !isMountedRef.current) {
+      return false;
+    }
+
     const existingToken = getStoredAuthToken();
     if (existingToken) {
       return true;
@@ -91,11 +113,15 @@ function App() {
       });
 
       if (result.token) {
-        setStoredAuthToken(result.token);
+        if (isMountedRef.current) {
+          setStoredAuthToken(result.token);
+        }
         return true;
       }
     } catch (authError) {
-      setError(authError instanceof Error ? authError.message : 'Не удалось авторизоваться через Telegram');
+      if (isMountedRef.current) {
+        setError(authError instanceof Error ? authError.message : 'Не удалось авторизоваться через Telegram');
+      }
     }
 
     return false;

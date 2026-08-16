@@ -23,7 +23,11 @@ describe('OrdersService', () => {
       orderAssignment: { upsert: jest.fn() },
     };
 
-    service = new OrdersService(prismaMock);
+    service = new OrdersService(prismaMock, {
+      notifyOrderCreated: jest.fn(),
+      notifyOrderStatusChanged: jest.fn(),
+      notifyWorkerAssigned: jest.fn(),
+    } as any);
   });
 
   it('calculates the default pricing as basePrice × workers × hours', () => {

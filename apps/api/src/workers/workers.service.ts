@@ -5,13 +5,17 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { AssignmentStatus, OrderStatus, UserRole, UserStatus, WorkerStatus } from '@prisma/client';
+import { NotificationService } from '../notifications/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RegisterWorkerDto } from './dto/register-worker.dto';
 import { UpdateWorkerProfileDto } from './dto/update-worker-profile.dto';
 
 @Injectable()
 export class WorkersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationService: NotificationService,
+  ) {}
 
   private async findProfileByUserId(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -246,7 +250,7 @@ export class WorkersService {
       },
     });
 
-    return this.prisma.order.findUnique({
+    const updatedOrder = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: {
         client: { include: { user: true } },
@@ -260,6 +264,18 @@ export class WorkersService {
         statusHistory: { orderBy: { createdAt: 'desc' } },
       },
     });
+
+    if (updatedOrder) {
+      await this.notificationService.notifyOrderStatusChanged(
+        {
+          ...updatedOrder,
+          estimatedPrice: Number(updatedOrder.estimatedPrice ?? 0),
+        },
+        'Worker accepted the order',
+      );
+    }
+
+    return updatedOrder;
   }
 
   async startOrder(orderId: string, workerId: string) {
@@ -292,6 +308,13 @@ export class WorkersService {
       },
     });
 
+    await this.notificationService.notifyOrderStatusChanged(
+      {
+        ...updatedOrder,
+        estimatedPrice: Number(updatedOrder.estimatedPrice ?? 0),
+      },
+      'Worker started work',
+    );
     return updatedOrder;
   }
 
@@ -325,6 +348,13 @@ export class WorkersService {
       },
     });
 
+    await this.notificationService.notifyOrderCompleted(
+      {
+        ...updatedOrder,
+        estimatedPrice: Number(updatedOrder.estimatedPrice ?? 0),
+      },
+      workerId,
+    );
     return updatedOrder;
   }
 }

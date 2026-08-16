@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { OrderStatus, UserRole, type Prisma } from '@prisma/client';
+import { NotificationService } from '../notifications/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { type AssignWorkerDto } from './dto/assign-worker.dto';
 import { type CreateOrderDto } from './dto/create-order.dto';
@@ -12,7 +13,10 @@ import { type UpdateOrderStatusDto } from './dto/update-order-status.dto';
 
 @Injectable()
 export class OrdersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notificationService: NotificationService,
+  ) {}
 
   calculateEstimatedPrice(basePrice: number, workerCount: number, durationMinutes: number): number {
     const hours = durationMinutes / 60;
@@ -211,7 +215,12 @@ export class OrdersService {
       },
     });
 
-    return this.findOne(order.id);
+    const createdOrder = await this.findOne(order.id);
+    await this.notificationService.notifyOrderCreated({
+      ...createdOrder,
+      estimatedPrice: Number(createdOrder.estimatedPrice ?? 0),
+    });
+    return createdOrder;
   }
 
   async updateOrderStatus(id: string, dto: UpdateOrderStatusDto) {
@@ -253,6 +262,13 @@ export class OrdersService {
       },
     });
 
+    await this.notificationService.notifyOrderStatusChanged(
+      {
+        ...updated,
+        estimatedPrice: Number(updated.estimatedPrice ?? 0),
+      },
+      dto.reason ?? 'Status updated',
+    );
     return updated;
   }
 
@@ -292,6 +308,14 @@ export class OrdersService {
       });
     }
 
-    return this.findOne(id);
+    const assignedOrder = await this.findOne(id);
+    await this.notificationService.notifyWorkerAssigned(
+      {
+        ...assignedOrder,
+        estimatedPrice: Number(assignedOrder.estimatedPrice ?? 0),
+      },
+      worker.id,
+    );
+    return assignedOrder;
   }
 }
