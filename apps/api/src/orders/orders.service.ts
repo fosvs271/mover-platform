@@ -79,6 +79,13 @@ export class OrdersService {
             worker: { include: { workerProfile: true } },
           },
         },
+        reviews: {
+          include: {
+            client: { include: { user: true } },
+            worker: { include: { user: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+        },
         statusHistory: { orderBy: { createdAt: 'desc' } },
       },
       orderBy: { createdAt: 'desc' },
@@ -96,6 +103,13 @@ export class OrdersService {
           include: {
             worker: { include: { workerProfile: true } },
           },
+        },
+        reviews: {
+          include: {
+            client: { include: { user: true } },
+            worker: { include: { user: true } },
+          },
+          orderBy: { createdAt: 'desc' },
         },
         statusHistory: { orderBy: { createdAt: 'desc' } },
       },

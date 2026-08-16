@@ -35,8 +35,9 @@ type Order = {
   specialConditions?: string | null;
   location?: { formattedAddress?: string; addressLine1?: string };
   client?: { firstName?: string; lastName?: string; user?: { username?: string; phone?: string } };
-  items?: Array<{ service?: { name?: string } }>; 
-  assignments?: Array<{ id: string; status: string; worker?: { username?: string; workerProfile?: { firstName?: string; lastName?: string } } }>;
+  items?: Array<{ service?: { name?: string } }>;
+  reviews?: Array<{ id: string; rating: number; comment?: string | null; status?: string; client?: { firstName?: string; lastName?: string } }>;
+  assignments?: Array<{ id: string; status: string; worker?: { id?: string; username?: string; workerProfile?: { firstName?: string; lastName?: string } } }>;
 };
 
 type FormState = {
